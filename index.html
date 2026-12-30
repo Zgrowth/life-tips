@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>生活的注脚 · 给日常，加一行注脚</title>
+<meta name="description" content="日常生活常识与有用知识点：饮食、健康、家居、出行、省钱、安全。所有人都可以上报，审核通过后展示。" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%231d1d1f'/%3E%3Ctext x='50' y='70' font-size='56' text-anchor='middle' fill='%23ffffff'%3E%E2%80%A0%3C/text%3E%3C/svg%3E" />
+<link rel="stylesheet" href="assets/css/main.css" />
+</head>
+<body>
+
+<!-- 顶栏：品牌 + 上报入口 -->
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <a class="brand" href="./">
+      <span class="brand-name">生活的注脚<sup>†</sup></span>
+    </a>
+    <!-- 管理后台不在页面展示入口，直接访问 admin.html 进入 -->
+    <nav class="topbar-actions">
+      <button class="btn btn-primary" id="open-submit" type="button">＋ 上报知识</button>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <!-- 头图区 -->
+  <section class="hero">
+    <h1>给日常，<br />加一行<span class="hl">注脚</span>。</h1>
+    <p>饮食、健康、家居、出行、省钱、安全——把对生活真正有用的小知识，一条条记在这里。所有人都可以上报，审核通过后展示。</p>
+    <!-- tile 式双 CTA：蓝胶囊主操作 + 描边胶囊次操作 -->
+    <div class="hero-actions">
+      <button class="btn btn-primary" id="open-submit-hero" type="button">上报知识</button>
+      <a class="btn btn-ghost" href="#toolbar">浏览注脚</a>
+    </div>
+    <div class="hero-stats">
+      <span><b id="stat-total">–</b> 条注脚</span>
+      <span><b>7</b> 个分类</span>
+      <span><b>人工</b> 审核</span>
+    </div>
+  </section>
+
+  <!-- 搜索 + 分类筛选 -->
+  <section class="toolbar" id="toolbar">
+    <div class="search-box">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+      <input id="search-input" type="search" placeholder="搜一搜：鸡蛋、空调、久坐……" autocomplete="off" />
+    </div>
+    <div class="chips" id="category-chips"><!-- 分类按钮由 app.js 渲染 --></div>
+    <div class="demo-banner" id="demo-banner">当前为演示模式，展示的是示例数据。部署 Worker 并在 config.js 填入 API 地址后，这里会显示真实内容。</div>
+  </section>
+
+  <!-- 卡片墙 / 状态区 -->
+  <section id="content-area">
+    <div class="state" id="loading-state">
+      <div class="spinner"></div>
+      <div>加载中……</div>
+    </div>
+    <div class="grid" id="tips-grid" hidden></div>
+    <div class="state" id="empty-state" hidden>
+      <div class="big">没有找到相关的内容</div>
+      <div>换个关键词试试，或者把你知道的报上来，让它出现在这里。</div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>生活的注脚<sup>†</sup></span>
+    <span>内容由网友上报 · 人工审核</span>
+  </div>
+</footer>
+
+<!-- 详情弹窗 -->
+<div class="modal-mask" id="detail-mask" role="dialog" aria-modal="true">
+  <div class="modal">
+    <div class="modal-head">
+      <h2 id="detail-title"></h2>
+      <button class="modal-close" data-close type="button" aria-label="关闭">✕</button>
+    </div>
+    <div class="detail-meta" id="detail-meta"></div>
+    <div class="detail-body" id="detail-body"></div>
+    <div class="detail-source" id="detail-source"></div>
+  </div>
+</div>
+
+<!-- 上报弹窗 -->
+<div class="modal-mask" id="submit-mask" role="dialog" aria-modal="true">
+  <div class="modal">
+    <div class="modal-head">
+      <h2>上报一条常识</h2>
+      <button class="modal-close" data-close type="button" aria-label="关闭">✕</button>
+    </div>
+    <p class="modal-intro">写下对生活真正有用的小知识，审核通过后会展示在首页。</p>
+    <form id="submit-form" novalidate>
+      <div class="field-row">
+        <div class="field">
+          <label for="f-category">分类 <span class="req">*</span></label>
+          <select id="f-category" required></select>
+        </div>
+        <div class="field">
+          <label for="f-author">你的昵称 <span class="hint">可选</span></label>
+          <input id="f-author" maxlength="24" placeholder="如：小满" />
+        </div>
+      </div>
+      <div class="field">
+        <label for="f-title">标题 <span class="req">*</span><span class="hint">一句话说清这条常识</span></label>
+        <input id="f-title" maxlength="80" placeholder="如：鸡蛋别用水洗了再放冰箱" required />
+      </div>
+      <div class="field">
+        <label for="f-content">内容 <span class="req">*</span><span class="hint">为什么、怎么做，写具体点</span></label>
+        <textarea id="f-content" maxlength="2000" placeholder="展开讲讲这条常识的来历和做法……" required></textarea>
+      </div>
+      <div class="field">
+        <label for="f-source">来源 <span class="hint">可选，链接或出处</span></label>
+        <input id="f-source" maxlength="300" placeholder="https://…" />
+      </div>
+      <!-- Turnstile 人机验证占位：config.js 填了 sitekey 才渲染 -->
+      <div class="turnstile-slot" id="turnstile-slot"></div>
+      <div class="form-msg" id="submit-msg"></div>
+      <div class="form-actions">
+        <button class="btn btn-ghost" data-close type="button">取消</button>
+        <button class="btn btn-primary" id="submit-btn" type="submit">提交审核</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script src="config.js"></script>
+<script src="assets/js/demo-data.js"></script>
+<script src="assets/js/app.js"></script>
+</body>
+</html>

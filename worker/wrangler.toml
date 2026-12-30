@@ -1,0 +1,17 @@
+# life-tips-api —— Cloudflare Worker 配置
+# 部署：在 worker/ 目录执行 npx wrangler deploy
+# Secrets（不要写进本文件，用命令设置）：
+#   npx wrangler secret put GITHUB_TOKEN       # 细粒度 Token，只给 life-tips 仓库 Issues 读写
+#   npx wrangler secret put ADMIN_PASSWORD     # 管理后台登录密码
+#   npx wrangler secret put SESSION_SECRET     # 会话签名密钥，随便一串长随机字符
+#   npx wrangler secret put TURNSTILE_SECRET   # 可选，启用人机验证时才需要
+name = "life-tips-api"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+# 数据仓库（Issues 存在这里）
+GITHUB_OWNER = "Zgrowth"
+GITHUB_REPO = "life-tips"
+# 只允许这个来源的网页调用 API；本地预览调试时可临时改成 "*"
+ALLOWED_ORIGIN = "https://zgrowth.github.io"
