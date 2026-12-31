@@ -265,7 +265,7 @@ footer .wrap { display: flex; justify-content: space-between; gap: 16px; flex-wr
   background: var(--canvas); width: min(600px, 100%);
   max-height: 92dvh; overflow-y: auto;
   border-radius: 18px 18px 0 0; padding: 32px;
-  animation: slide-up .25s ease;
+  animation: slide-up .2s ease-out; /* 交互反馈 ≤200ms */
 }
 @keyframes slide-up { from { transform: translateY(28px); opacity: .4; } to { transform: none; opacity: 1; } }
 @media (min-width: 721px) {
@@ -378,3 +378,81 @@ footer .wrap { display: flex; justify-content: space-between; gap: 16px; flex-wr
 
 /* hidden 属性必须真正隐藏（覆盖 .btn 等 display 设置） */
 [hidden] { display: none !important; }
+
+/* ---------- 体验打磨（ui-skills 原则的原生翻译） ---------- */
+/* 标题均衡换行、正文避免孤字；数据用等宽数字防跳动 */
+.hero h1, .modal-head h2, .admin-head h1, .state .big { text-wrap: balance; }
+.hero p, .card p, .detail-body, .admin-item .content { text-wrap: pretty; }
+.hero-stats b, .card-date, .char-count, .tab span { font-variant-numeric: tabular-nums; }
+/* 卡片标题最多两行、作者名截断，避免长内容撑坏布局 */
+.card h3 {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.card-foot > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; }
+.admin-item .content {
+  display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden;
+}
+/* 搜索清空按钮：44px 触摸目标 */
+.search-clear {
+  flex: none; width: 32px; height: 32px; margin-right: -8px;
+  border: none; border-radius: 9999px; background: var(--chip-gray);
+  color: var(--ink-soft); font-size: 12px; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.search-clear:focus-visible { outline: 2px solid var(--primary-focus); outline-offset: 2px; }
+/* 结果计数：弱化呈现，高度预留防抖动 */
+.result-count {
+  min-height: 20px; margin-top: 14px; text-align: center;
+  color: var(--ink-faint); font-size: 14px; letter-spacing: -0.224px;
+}
+/* 空状态下一步按钮 */
+.empty-actions { margin-top: 24px; display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+/* 骨架屏：结构与卡片一致，只动画 opacity（合成层属性） */
+.skeleton-grid { padding-top: 32px; }
+.skeleton-card {
+  background: var(--canvas); border: 1px solid var(--hairline);
+  border-radius: 18px; padding: 24px;
+  display: flex; flex-direction: column; gap: 12px; min-height: 168px;
+}
+.sk { display: block; border-radius: 6px; background: var(--divider-soft); animation: sk-pulse 1.2s ease-in-out infinite; }
+.sk-tag { width: 56px; height: 14px; }
+.sk-title { width: 82%; height: 20px; }
+.sk-line { width: 100%; height: 14px; }
+.sk-line.short { width: 64%; }
+.sk-foot { width: 42%; height: 14px; margin-top: auto; }
+@keyframes sk-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+/* 卡片入场：克制的上浮淡入，交错延迟由 --i 控制，总时长 ≤200ms */
+@keyframes card-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.card { animation: card-in .18s ease-out both; animation-delay: calc(var(--i, 0) * 24ms); }
+/* 字段就近错误 + 字数 */
+.field-error { margin-top: 8px; font-size: 14px; line-height: 1.43; color: var(--danger); }
+.field-meta { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.char-count { margin-top: 8px; margin-left: auto; font-size: 12px; color: var(--ink-faint); }
+.field [aria-invalid="true"] { border-color: var(--danger); }
+/* 弹窗：底部抽屉避开刘海/手势条；关闭钮触摸目标 44px */
+.modal { padding-bottom: calc(32px + env(safe-area-inset-bottom)); }
+.modal-close { width: 44px; height: 44px; margin: -6px -6px 0 0; }
+.modal-confirm { width: min(420px, 100%); }
+.modal-confirm h2 { font-family: var(--font-display); font-size: 21px; font-weight: 600; letter-spacing: -0.2px; }
+.btn-confirm-danger { background: var(--danger); color: #fff; }
+.btn-confirm-danger:hover { background: var(--danger); opacity: .9; }
+/* Toast：固定底部居中，避开 safe-area，只动画 transform/opacity */
+.toast {
+  position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom));
+  transform: translate(-50%, 8px); z-index: 80;
+  max-width: calc(100vw - 40px); text-align: center;
+  background: var(--ink); color: var(--parchment);
+  font-size: 15px; line-height: 1.4; letter-spacing: -0.224px;
+  padding: 12px 22px; border-radius: 9999px;
+  opacity: 0; pointer-events: none;
+  transition: opacity .18s ease-out, transform .18s ease-out;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+footer { padding-bottom: calc(48px + env(safe-area-inset-bottom)); }
+/* 减少动态偏好：关掉入场/骨架脉冲/平滑滚动，保留即时反馈 */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .card, .modal, .sk, .spinner { animation: none; }
+  .btn, .chip, .tab, .card, .toast { transition: none; }
+  .btn:active, .chip:active, .tab:active, .card:active { transform: none; }
+}

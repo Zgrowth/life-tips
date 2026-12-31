@@ -36,6 +36,55 @@
       String(d.getMonth() + 1).padStart(2, '0') + '-' +
       String(d.getDate()).padStart(2, '0');
   }
+  /* Toast 轻提示：审批反馈固定底部，不怕错过顶部消息条 */
+  var toastTimer = null;
+  function toast(text) {
+    var el = $('toast');
+    el.textContent = text;
+    el.hidden = false;
+    requestAnimationFrame(function () { el.classList.add('show'); });
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      el.classList.remove('show');
+      setTimeout(function () { el.hidden = true; }, 200);
+    }, 3200);
+  }
+  /* 确认弹窗（替代原生 confirm）：返回 Promise<boolean>，破坏性操作红按钮 */
+  var confirmResolve = null;
+  var confirmTrigger = null;
+  function askConfirm(text, danger) {
+    $('confirm-desc').textContent = text;
+    var okBtn = $('confirm-ok');
+    okBtn.textContent = danger ? '确定删除' : '确定';
+    okBtn.className = 'btn ' + (danger ? 'btn-confirm-danger' : 'btn-primary');
+    confirmTrigger = document.activeElement;
+    $('confirm-mask').classList.add('open');
+    document.body.style.overflow = 'hidden';
+    $('confirm-cancel').focus(); // 默认焦点在取消，防误触
+    return new Promise(function (resolve) { confirmResolve = resolve; });
+  }
+  function closeConfirm(result) {
+    $('confirm-mask').classList.remove('open');
+    if (!$('edit-mask').classList.contains('open')) document.body.style.overflow = '';
+    if (confirmTrigger && confirmTrigger.focus) confirmTrigger.focus();
+    if (confirmResolve) confirmResolve(result);
+    confirmResolve = null;
+  }
+  $('confirm-ok').addEventListener('click', function () { closeConfirm(true); });
+  $('confirm-cancel').addEventListener('click', function () { closeConfirm(false); });
+  $('confirm-mask').addEventListener('click', function (e) {
+    if (e.target === $('confirm-mask')) closeConfirm(false);
+  });
+  /* 字段就近错误 */
+  function fieldError(id, text) {
+    var input = $(id);
+    var err = $(id + '-err');
+    if (err) { err.textContent = text || ''; err.hidden = !text; }
+    if (text) input.setAttribute('aria-invalid', 'true');
+    else input.removeAttribute('aria-invalid');
+    return !text;
+  }
+
   function showMsg(id, text, ok) {
     var el = $(id);
     el.textContent = text;
@@ -81,8 +130,13 @@
   $('login-form').addEventListener('submit', function (e) {
     e.preventDefault();
     if (state.demo) return showMsg('login-msg', '演示模式无需登录，刷新页面即可查看示例后台。', false);
+    if (!$('admin-password').value) {
+      showMsg('login-msg', '请输入管理员密码。', false);
+      return $('admin-password').focus();
+    }
     var btn = $('login-btn');
     btn.disabled = true;
+    btn.textContent = '登录中……';
     api('/api/admin/login', {
       method: 'POST',
       body: JSON.stringify({ password: $('admin-password').value }),
@@ -92,7 +146,7 @@
         showAdmin();
       })
       .catch(function (err) { showMsg('login-msg', err.message, false); })
-      .finally(function () { btn.disabled = false; });
+      .finally(function () { btn.disabled = false; btn.textContent = '登录'; });
   });
 
   /* ---------- 列表渲染 ---------- */
@@ -149,6 +203,8 @@
     api('/api/admin/issues?status=' + state.status)
       .then(function (data) {
         state.items = data.issues || [];
+        // 同步当前标签页计数（真实模式此前一直不显示数字）
+        $('count-' + state.status).textContent = '(' + state.items.length + ')';
         renderList();
       })
       .catch(function (err) { showMsg('admin-msg', err.message, false); })
@@ -158,8 +214,12 @@
   /* ---------- 标签页切换 ---------- */
   document.querySelectorAll('.tab').forEach(function (tab) {
     tab.addEventListener('click', function () {
-      document.querySelectorAll('.tab').forEach(function (t) { t.classList.remove('active'); });
+      document.querySelectorAll('.tab').forEach(function (t) {
+        t.classList.remove('active');
+        t.setAttribute('aria-pressed', 'false');
+      });
       tab.classList.add('active');
+      tab.setAttribute('aria-pressed', 'true');
       state.status = tab.dataset.status;
       loadList();
     });
@@ -177,16 +237,24 @@
       delete: '确定删除这条内容？删除后不再展示。',
       unpublish: '下架这条内容？它会回到待审核列表。',
     }[act];
-    if (!window.confirm(confirmText)) return;
-    api('/api/admin/' + act, {
-      method: 'POST',
-      body: JSON.stringify({ id: item.id }),
-    })
-      .then(function () {
-        showMsg('admin-msg', '操作成功', true);
-        loadList();
+    askConfirm(confirmText, act === 'delete').then(function (yes) {
+      if (!yes) return;
+      // 禁用全部操作按钮防重复提交，当前按钮显示进行中
+      var btns = document.querySelectorAll('#admin-list [data-act]');
+      btns.forEach(function (b) { b.disabled = true; });
+      api('/api/admin/' + act, {
+        method: 'POST',
+        body: JSON.stringify({ id: item.id }),
       })
-      .catch(function (err) { showMsg('admin-msg', err.message, false); });
+        .then(function () {
+          toast({ approve: '已通过，首页已展示', delete: '已删除', unpublish: '已下架，回到待审核' }[act] || '操作成功');
+          loadList();
+        })
+        .catch(function (err) {
+          showMsg('admin-msg', err.message, false);
+          btns.forEach(function (b) { b.disabled = false; });
+        });
+    });
   }
 
   /* ---------- 编辑弹窗 ---------- */
@@ -202,16 +270,38 @@
     $('e-title').value = item.title || '';
     $('e-content').value = item.content || '';
     $('e-source').value = item.source || '';
+    editTrigger = document.activeElement;
     $('edit-mask').classList.add('open');
     document.body.style.overflow = 'hidden';
+    $('e-title').focus();
     // 待审核条目才显示「保存并通过」
     $('edit-save-approve').hidden = state.status !== 'pending';
   }
+  var editTrigger = null;
   function closeEdit() {
     $('edit-mask').classList.remove('open');
     document.body.style.overflow = '';
     state.editing = null;
+    if (editTrigger && editTrigger.focus) editTrigger.focus();
+    editTrigger = null;
   }
+  /* Esc 关闭弹窗（确认弹窗优先）；Tab 焦点陷阱 */
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') {
+      if ($('confirm-mask').classList.contains('open')) closeConfirm(false);
+      else if ($('edit-mask').classList.contains('open')) closeEdit();
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    var mask = document.querySelector('.modal-mask.open');
+    if (!mask) return;
+    var focusables = mask.querySelectorAll('button:not([disabled]), input, select, textarea, a[href]');
+    if (!focusables.length) return;
+    var first = focusables[0];
+    var last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
   $('edit-mask').addEventListener('click', function (e) {
     if (e.target === $('edit-mask') || e.target.closest('[data-close]')) closeEdit();
   });
@@ -228,16 +318,20 @@
       author: $('e-author').value.trim(),
       approve: !!approveAfter,
     };
-    if (payload.title.length < 4 || payload.content.length < 10) {
-      return showMsg('edit-msg', '标题至少 4 个字，内容至少 10 个字。', false);
-    }
+    var titleOk = fieldError('e-title', payload.title.length < 4 ? '标题至少 4 个字。' : '');
+    var contentOk = fieldError('e-content', payload.content.length < 10 ? '内容至少 10 个字。' : '');
+    if (!titleOk) return $('e-title').focus();
+    if (!contentOk) return $('e-content').focus();
+    var saveBtns = [$('edit-save'), $('edit-save-approve')];
+    saveBtns.forEach(function (b) { b.disabled = true; });
     api('/api/admin/edit', { method: 'POST', body: JSON.stringify(payload) })
       .then(function () {
         closeEdit();
-        showMsg('admin-msg', approveAfter ? '已保存并通过' : '已保存修改', true);
+        toast(approveAfter ? '已保存并通过' : '已保存修改');
         loadList();
       })
-      .catch(function (err) { showMsg('edit-msg', err.message, false); });
+      .catch(function (err) { showMsg('edit-msg', err.message, false); })
+      .finally(function () { saveBtns.forEach(function (b) { b.disabled = false; }); });
   }
   $('edit-form').addEventListener('submit', function (e) {
     e.preventDefault();

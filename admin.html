@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <title>管理后台 · 生活的注脚</title>
 <meta name="robots" content="noindex, nofollow" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%231d1d1f'/%3E%3Ctext x='50' y='70' font-size='56' text-anchor='middle' fill='%23ffffff'%3E%E2%80%A0%3C/text%3E%3C/svg%3E" />
@@ -32,9 +32,9 @@
       <form id="login-form">
         <div class="field">
           <label for="admin-password">管理员密码</label>
-          <input id="admin-password" type="password" autocomplete="current-password" placeholder="输入 Worker 中设置的 ADMIN_PASSWORD" />
+          <input id="admin-password" type="password" autocomplete="current-password" placeholder="输入 Worker 中设置的 ADMIN_PASSWORD" aria-describedby="login-msg" />
         </div>
-        <div class="form-msg" id="login-msg"></div>
+        <div class="form-msg" id="login-msg" aria-live="polite"></div>
         <div class="form-actions" style="justify-content:stretch">
           <button class="btn btn-primary" id="login-btn" type="submit" style="flex:1;justify-content:center">登录</button>
         </div>
@@ -50,11 +50,14 @@
     </div>
     <div class="demo-banner" id="admin-demo-banner">当前为演示模式（API 未配置），以下为示例数据，操作按钮不可用。</div>
     <div class="tabs">
-      <button class="tab active" data-status="pending" type="button">待审核 <span id="count-pending"></span></button>
-      <button class="tab" data-status="approved" type="button">已通过 <span id="count-approved"></span></button>
+      <button class="tab active" data-status="pending" type="button" aria-pressed="true">待审核 <span id="count-pending"></span></button>
+      <button class="tab" data-status="approved" type="button" aria-pressed="false">已通过 <span id="count-approved"></span></button>
     </div>
-    <div class="form-msg" id="admin-msg"></div>
-    <div class="state" id="admin-loading" hidden><div class="spinner"></div><div>加载中……</div></div>
+    <div class="form-msg" id="admin-msg" aria-live="polite"></div>
+    <div class="admin-list" id="admin-loading" hidden aria-busy="true" aria-label="正在加载列表">
+      <div class="skeleton-card"><span class="sk sk-tag"></span><span class="sk sk-title"></span><span class="sk sk-line"></span><span class="sk sk-foot"></span></div>
+      <div class="skeleton-card"><span class="sk sk-tag"></span><span class="sk sk-title"></span><span class="sk sk-line"></span><span class="sk sk-foot"></span></div>
+    </div>
     <div class="admin-list" id="admin-list"></div>
     <div class="state" id="admin-empty" hidden>
       <div class="big">这里空空如也</div>
@@ -68,10 +71,10 @@
 </footer>
 
 <!-- 编辑弹窗 -->
-<div class="modal-mask" id="edit-mask" role="dialog" aria-modal="true">
+<div class="modal-mask" id="edit-mask" role="dialog" aria-modal="true" aria-labelledby="edit-title">
   <div class="modal">
     <div class="modal-head">
-      <h2>编辑知识点</h2>
+      <h2 id="edit-title">编辑知识点</h2>
       <button class="modal-close" data-close type="button" aria-label="关闭">✕</button>
     </div>
     <form id="edit-form">
@@ -87,17 +90,19 @@
       </div>
       <div class="field">
         <label for="e-title">标题</label>
-        <input id="e-title" maxlength="80" required />
+        <input id="e-title" maxlength="80" required aria-describedby="e-title-err" />
+        <p class="field-error" id="e-title-err" hidden></p>
       </div>
       <div class="field">
         <label for="e-content">内容</label>
-        <textarea id="e-content" maxlength="2000" required></textarea>
+        <textarea id="e-content" maxlength="2000" required aria-describedby="e-content-err"></textarea>
+        <p class="field-error" id="e-content-err" hidden></p>
       </div>
       <div class="field">
         <label for="e-source">来源</label>
         <input id="e-source" maxlength="300" />
       </div>
-      <div class="form-msg" id="edit-msg"></div>
+      <div class="form-msg" id="edit-msg" aria-live="polite"></div>
       <div class="form-actions">
         <button class="btn btn-ghost" data-close type="button">取消</button>
         <button class="btn btn-ghost" id="edit-save" type="submit">保存修改</button>
@@ -106,6 +111,21 @@
     </form>
   </div>
 </div>
+
+<!-- 确认弹窗：替代原生 confirm，破坏性操作用红色确认按钮 -->
+<div class="modal-mask" id="confirm-mask" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-desc">
+  <div class="modal modal-confirm">
+    <h2 id="confirm-title">确认操作</h2>
+    <p class="modal-intro" id="confirm-desc"></p>
+    <div class="form-actions">
+      <button class="btn btn-ghost" id="confirm-cancel" type="button">取消</button>
+      <button class="btn btn-primary" id="confirm-ok" type="button">确定</button>
+    </div>
+  </div>
+</div>
+
+<!-- 全局轻提示（toast）：审批反馈固定在底部，不怕错过 -->
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
 <script src="config.js"></script>
 <script src="assets/js/demo-data.js"></script>
