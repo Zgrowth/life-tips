@@ -7,7 +7,7 @@
  * - TURNSTILE_SITEKEY：Cloudflare Turnstile 的 sitekey，留空则不启用人机验证。
  */
 window.LIFE_TIPS_CONFIG = {
-  API_BASE: '',
+  API_BASE: 'https://life.zgrowth.kdns.fr',
   TURNSTILE_SITEKEY: '',
   SITE_NAME: '生活的注脚',
   SITE_TAGLINE: '给日常，加一行注脚',
