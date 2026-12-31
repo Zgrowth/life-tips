@@ -13,7 +13,9 @@
  */
 import {
   buildIssueBody,
+  filterTips,
   issueToTip,
+  paginateTips,
   signSession,
   timingSafeEqual,
   validateSubmission,
@@ -131,22 +133,33 @@ async function verifyTurnstile(env, token, request) {
 /* 路由处理                                                            */
 /* ------------------------------------------------------------------ */
 
-/** GET /api/tips?category=&q= —— 已通过列表（带缓存）。 */
+/**
+ * GET /api/tips?category=&q=&page=&pageSize= —— 已通过列表（带缓存）。
+ * - 全量列表缓存 60 秒，过滤与分页都在内存里做，不逐页打 GitHub；
+ * - 带 page 参数：分页返回 {tips,total,page,pageSize,hasMore}
+ *   （pageSize 默认 30、上限 100，见 lib.js paginateTips）；
+ * - 不带 page 参数：保持旧行为返回过滤后的全部条目（向后兼容旧前端），
+ *   额外附带 total 字段，旧前端忽略即可。
+ */
 async function handleTips(env, url, cors) {
   const now = Date.now();
   if (!tipsCache.tips || now - tipsCache.at > CACHE_TTL_MS) {
     const issues = await listIssuesByLabel(env, LABEL_APPROVED);
     tipsCache = { at: now, tips: issues.map(issueToTip) };
   }
-  let tips = tipsCache.tips;
-  const category = url.searchParams.get('category');
-  const q = (url.searchParams.get('q') || '').trim().toLowerCase();
-  if (category) tips = tips.filter((t) => t.category === category);
-  if (q) {
-    tips = tips.filter((t) =>
-      `${t.title} ${t.content} ${t.author}`.toLowerCase().includes(q));
+  const tips = filterTips(
+    tipsCache.tips,
+    url.searchParams.get('category') || '',
+    url.searchParams.get('q') || '',
+  );
+  if (!url.searchParams.has('page')) {
+    return ok({ tips, total: tips.length }, cors);
   }
-  return ok({ tips }, cors);
+  return ok(paginateTips(
+    tips,
+    url.searchParams.get('page'),
+    url.searchParams.get('pageSize'),
+  ), cors);
 }
 
 /** POST /api/submit —— 匿名上报，创建 pending Issue。 */

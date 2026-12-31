@@ -2,10 +2,15 @@
  * app.js —— 首页逻辑
  *
  * 职责：
- * 1. 拉取已通过的知识点（GET /api/tips），失败或未配置 API 时进入演示模式；
- * 2. 分类筛选 + 关键词搜索（前端过滤，数据量小足够用）；
+ * 1. 分页拉取已通过的知识点（GET /api/tips?page=&pageSize=），
+ *    首屏只加载第一页，滚动到底部自动追加下一页（懒加载）；
+ *    请求失败或未配置 API 时进入演示模式（本地数据同样分页切片）；
+ * 2. 分类筛选 + 关键词搜索（服务端过滤，切换时重置分页重新请求）；
  * 3. 卡片墙渲染与详情弹窗；
  * 4. 上报表单校验与提交（POST /api/submit），可选 Turnstile 人机验证。
+ *
+ * 兼容：Worker 未更新到分页版时接口返回全量数组，前端自动识别并
+ * 在本地切片分页，用户重新部署 Worker 后无缝切回服务端分页。
  */
 (function () {
   'use strict';
@@ -14,13 +19,22 @@
   var config = window.LIFE_TIPS_CONFIG || {};
   var API_BASE = (config.API_BASE || '').replace(/\/$/, '');
   var CATEGORIES = ['饮食', '健康', '家居', '出行', '省钱', '安全', '其他'];
+  var PAGE_SIZE = 30; // 每页条数：首屏只渲染这么多，滚动再追加
 
   /* ---------- 状态 ---------- */
   var state = {
-    tips: [],          // 全部已通过条目
+    tips: [],          // 已加载并渲染的条目（分页累积）
+    total: 0,          // 当前筛选条件下的总条数（服务端返回）
+    grandTotal: null,  // 无筛选时的总条数（hero 统计，未知时为 null）
+    page: 0,           // 已加载到的页码（0 = 还没加载）
+    hasMore: false,    // 是否还有下一页
+    loading: false,    // 是否正在请求某一页（防重复触发）
     category: '全部',   // 当前分类筛选
     keyword: '',       // 当前搜索关键词
     demo: false,       // 是否演示模式
+    demoTips: [],      // 演示模式全量示例（本地过滤+切片）
+    legacyTips: null,  // 旧版 Worker 返回的全量结果（本地切片，兼容用）
+    requestSeq: 0,     // 请求序号：筛选切换后丢弃过期响应
   };
 
   /* ---------- DOM 引用 ---------- */
@@ -30,6 +44,7 @@
   var emptyEl = $('empty-state');
   var chipsEl = $('category-chips');
   var searchEl = $('search-input');
+  var loadMoreEl = $('load-more');
 
   /** HTML 转义，防止上报内容注入页面。 */
   function esc(s) {
@@ -57,9 +72,10 @@
     }).join('');
     chipsEl.querySelectorAll('.chip').forEach(function (btn) {
       btn.addEventListener('click', function () {
+        if (state.category === btn.dataset.cat) return;
         state.category = btn.dataset.cat;
         syncChips();
-        renderGrid();
+        resetAndLoad(); // 筛选变化：重置分页，按新条件重新请求第一页
       });
     });
     syncChips();
@@ -73,52 +89,75 @@
     });
   }
 
-  /* ---------- 卡片墙 ---------- */
-  function filteredTips() {
+  /* ---------- 卡片墙（分页追加渲染） ---------- */
+  /* 本地过滤：演示模式与旧版 Worker 兼容时用（逻辑与服务端一致） */
+  function filterLocal(list) {
     var kw = state.keyword.trim().toLowerCase();
-    return state.tips.filter(function (t) {
+    return list.filter(function (t) {
       if (state.category !== '全部' && t.category !== state.category) return false;
       if (!kw) return true;
       return (t.title + ' ' + t.content + ' ' + (t.author || '')).toLowerCase().indexOf(kw) !== -1;
     });
   }
 
-  function renderGrid() {
-    var list = filteredTips();
-    loadingEl.hidden = true;
-    emptyEl.hidden = list.length > 0;
-    gridEl.hidden = list.length === 0;
-    gridEl.innerHTML = list.map(function (t, i) {
-      return '<button type="button" class="card" data-idx="' + i + '" style="--i:' + Math.min(i, 8) + '">' +
-        '<span class="card-top"><span class="tag" data-cat="' + esc(t.category) + '">' + esc(t.category) + '</span>' +
-        '<span class="card-date">' + esc(fmtDate(t.createdAt)) + '</span></span>' +
-        '<h3 aria-hidden="true">' + esc(t.title) + '</h3>' +
-        '<p>' + esc(t.content) + '</p>' +
-        '<span class="card-foot"><span>' + esc(t.author ? '来自 ' + t.author : '匿名上报') + '</span>' +
-        '<span class="more">看详情 →</span></span>' +
-        '</button>';
-    }).join('');
-    // 点击卡片打开详情（用过滤后列表的下标定位）
-    gridEl.querySelectorAll('.card').forEach(function (card) {
+  function cardHtml(t, batchIdx, globalIdx) {
+    return '<button type="button" class="card" data-idx="' + globalIdx +
+      '" style="--i:' + Math.min(batchIdx, 8) + '">' +
+      '<span class="card-top"><span class="tag" data-cat="' + esc(t.category) + '">' + esc(t.category) + '</span>' +
+      '<span class="card-date">' + esc(fmtDate(t.createdAt)) + '</span></span>' +
+      '<h3 aria-hidden="true">' + esc(t.title) + '</h3>' +
+      '<p>' + esc(t.content) + '</p>' +
+      '<span class="card-foot"><span>' + esc(t.author ? '来自 ' + t.author : '匿名上报') + '</span>' +
+      '<span class="more">看详情 →</span></span>' +
+      '</button>';
+  }
+
+  /* 把一页条目追加到卡片墙末尾（不重渲染已有卡片，滚动位置与焦点不受影响） */
+  function appendCards(pageTips) {
+    var startIdx = state.tips.length;
+    gridEl.insertAdjacentHTML('beforeend', pageTips.map(function (t, i) {
+      return cardHtml(t, i, startIdx + i);
+    }).join(''));
+    state.tips = state.tips.concat(pageTips);
+    // 只给新卡片绑点击（用累积列表的下标定位详情）
+    gridEl.querySelectorAll('.card:not([data-bound])').forEach(function (card) {
+      card.dataset.bound = '1';
       card.addEventListener('click', function () {
-        openDetail(list[Number(card.dataset.idx)]);
+        openDetail(state.tips[Number(card.dataset.idx)]);
       });
     });
-    $('stat-total').textContent = state.tips.length;
-    // 结果计数：筛选/搜索时即时反馈，aria-live 播报
+  }
+
+  /* 同步计数、空状态与哨兵区三态（加载中/到底/重试） */
+  function syncListUI() {
     var filtering = state.category !== '全部' || state.keyword.trim();
-    $('result-count').textContent = filtering
-      ? '找到 ' + list.length + ' 条' + (state.keyword.trim() ? '与「' + state.keyword.trim() + '」相关' : '')
+    // hero 统计显示无筛选总量；筛选时 total 是命中数，不能覆盖
+    if (state.grandTotal !== null) $('stat-total').textContent = state.grandTotal;
+    $('result-count').textContent = filtering && state.page > 0
+      ? '找到 ' + state.total + ' 条' + (state.keyword.trim() ? '与「' + state.keyword.trim() + '」相关' : '')
       : '';
-    // 空状态分场景：真没数据 vs 筛选无结果，文案与下一步不同
-    if (list.length === 0) {
-      var trulyEmpty = state.tips.length === 0;
+    var isEmpty = !state.loading && state.total === 0 && state.page > 0;
+    emptyEl.hidden = !isEmpty;
+    gridEl.hidden = state.tips.length === 0;
+    if (isEmpty) {
+      // 空状态分场景：真没数据 vs 筛选无结果，文案与下一步不同
+      var trulyEmpty = !filtering;
       $('empty-title').textContent = trulyEmpty ? '还没有注脚' : '没有找到相关的内容';
       $('empty-desc').textContent = trulyEmpty
         ? '这里还空着，来上报第一条生活常识吧。'
         : '换个关键词试试，或者把你知道的报上来，让它出现在这里。';
       $('empty-clear').hidden = trulyEmpty;
     }
+    // 哨兵区四态：加载中 / 下滑提示（有下一页）/ 到底 / 失败重试。
+    // 有下一页时哨兵必须留在布局里，IntersectionObserver 才能观察到它
+    var showLoading = state.loading && state.page > 0;
+    var showHint = !state.loading && state.hasMore;
+    var showEnd = !state.loading && !state.hasMore && state.total > PAGE_SIZE;
+    $('load-more-loading').hidden = !showLoading;
+    $('load-more-hint').hidden = !showHint;
+    $('load-more-end').hidden = !showEnd;
+    if (showLoading || showHint || showEnd) $('load-more-retry').hidden = true;
+    loadMoreEl.hidden = !(showLoading || showHint || showEnd || !$('load-more-retry').hidden);
   }
 
   /* ---------- 详情弹窗 ---------- */
@@ -186,27 +225,129 @@
     }
   });
 
-  /* ---------- 数据加载（失败进演示模式） ---------- */
+  /* ---------- 数据加载：分页请求 + 滚动懒加载 ---------- */
   function enterDemoMode() {
     state.demo = true;
-    state.tips = window.LIFE_TIPS_DEMO || [];
+    state.demoTips = window.LIFE_TIPS_DEMO || [];
+    state.grandTotal = state.demoTips.length;
     $('demo-banner').classList.add('show');
-    renderGrid();
   }
 
-  function loadTips() {
-    if (!API_BASE) { enterDemoMode(); return; }
-    fetch(API_BASE + '/api/tips')
+  /* 本地分页切片（演示模式 / 旧版 Worker 全量结果共用） */
+  function localPage(all, page) {
+    var start = (page - 1) * PAGE_SIZE;
+    return {
+      tips: all.slice(start, start + PAGE_SIZE),
+      total: all.length,
+      page: page,
+      pageSize: PAGE_SIZE,
+      hasMore: start + PAGE_SIZE < all.length,
+    };
+  }
+
+  /**
+   * 请求某一页，统一返回 {tips,total,page,pageSize,hasMore}。
+   * 三种数据源：演示模式本地切片、服务端分页、旧版 Worker 全量兼容。
+   */
+  function fetchPage(page) {
+    if (state.demo) {
+      return Promise.resolve(localPage(filterLocal(state.demoTips), page));
+    }
+    if (state.legacyTips) {
+      return Promise.resolve(localPage(state.legacyTips, page));
+    }
+    var params = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
+    if (state.category !== '全部') params.set('category', state.category);
+    if (state.keyword.trim()) params.set('q', state.keyword.trim());
+    return fetch(API_BASE + '/api/tips?' + params.toString())
       .then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
       })
       .then(function (data) {
-        state.tips = (data && data.tips) || [];
-        renderGrid();
-      })
-      .catch(function () { enterDemoMode(); });
+        if (data && typeof data.total === 'number' && typeof data.hasMore === 'boolean') {
+          return data; // 新版 Worker：服务端已过滤+分页
+        }
+        // 旧版 Worker 忽略分页参数、返回过滤后全量：缓存下来本地切片，
+        // 后续页不再重复请求；用户更新 Worker 后自动走服务端分页
+        state.legacyTips = (data && data.tips) || [];
+        return localPage(state.legacyTips, page);
+      });
   }
+
+  /* 加载指定页并追加渲染；失败时首屏进演示模式、后续页给重试入口 */
+  function loadPage(page) {
+    if (state.loading) return;
+    state.loading = true;
+    var seq = state.requestSeq;
+    syncListUI();
+    return fetchPage(page)
+      .then(function (data) {
+        if (seq !== state.requestSeq) return; // 筛选已切换，过期响应丢弃
+        state.page = data.page;
+        state.total = data.total;
+        state.hasMore = data.hasMore;
+        if (state.category === '全部' && !state.keyword.trim()) {
+          state.grandTotal = data.total;
+        }
+        appendCards(data.tips || []);
+      })
+      .catch(function () {
+        if (seq !== state.requestSeq) return;
+        if (page === 1 && !state.demo) {
+          // 首屏请求失败：进演示模式并按当前筛选展示示例数据
+          enterDemoMode();
+          state.loading = false;
+          return loadPage(1);
+        }
+        // 加载更多失败：保留已有卡片，哨兵区变重试按钮
+        $('load-more-retry').hidden = false;
+        loadMoreEl.hidden = false;
+        $('load-more-loading').hidden = true;
+      })
+      .finally(function () {
+        if (seq !== state.requestSeq) return;
+        state.loading = false;
+        loadingEl.hidden = true; // 首屏骨架屏在第一页落定后撤下
+        syncListUI();
+        maybeLoadMore(); // 内容太短没撑满屏幕时，继续自动补下一页
+      });
+  }
+
+  /* 筛选/搜索变化：清空已渲染卡片，从第一页重新请求（显示骨架屏） */
+  function resetAndLoad() {
+    state.requestSeq += 1;
+    state.tips = [];
+    state.total = 0;
+    state.page = 0;
+    state.hasMore = false;
+    state.loading = false;
+    state.legacyTips = null; // 旧版兼容缓存随筛选条件失效
+    gridEl.innerHTML = '';
+    gridEl.hidden = true;
+    emptyEl.hidden = true;
+    $('load-more-retry').hidden = true;
+    loadMoreEl.hidden = true;
+    loadingEl.hidden = false;
+    loadPage(1);
+  }
+
+  /* 哨兵进入视口附近且还有下一页时，自动加载 */
+  function maybeLoadMore() {
+    if (state.loading || !state.hasMore || state.page === 0) return;
+    var rect = loadMoreEl.getBoundingClientRect();
+    if (rect.top < window.innerHeight + 400) loadPage(state.page + 1);
+  }
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver(function (entries) {
+      if (entries.some(function (e) { return e.isIntersecting; })) maybeLoadMore();
+    }, { rootMargin: '400px 0px' }).observe(loadMoreEl);
+  }
+  /* 重试按钮（加载失败时出现；无 IntersectionObserver 的老浏览器也靠它手动加载） */
+  $('load-more-retry').addEventListener('click', function () {
+    $('load-more-retry').hidden = true;
+    loadPage(state.page + 1);
+  });
 
   /* ---------- 搜索（输入防抖） ---------- */
   var searchTimer = null;
@@ -214,15 +355,16 @@
     $('search-clear').hidden = !searchEl.value;
     clearTimeout(searchTimer);
     searchTimer = setTimeout(function () {
+      if (state.keyword === searchEl.value) return;
       state.keyword = searchEl.value;
-      renderGrid();
+      resetAndLoad(); // 关键词变化：重置分页，服务端重新过滤
     }, 180);
   });
   $('search-clear').addEventListener('click', function () {
     searchEl.value = '';
     state.keyword = '';
     $('search-clear').hidden = true;
-    renderGrid();
+    resetAndLoad();
     searchEl.focus();
   });
   /* 空状态下一步：清空筛选 / 直接上报 */
@@ -232,7 +374,7 @@
     state.category = '全部';
     $('search-clear').hidden = true;
     syncChips();
-    renderGrid();
+    resetAndLoad();
   });
   $('empty-submit').addEventListener('click', function () { openModal('submit-mask'); });
 
@@ -346,7 +488,8 @@
 
   /* ---------- 启动 ---------- */
   renderChips();
-  loadTips();
+  if (!API_BASE) enterDemoMode();
+  resetAndLoad(); // 首屏只请求第一页，其余滚动懒加载
   // 支持 #submit 直达上报弹窗（方便分享链接）
   if (location.hash === '#submit') openModal('submit-mask');
 })();

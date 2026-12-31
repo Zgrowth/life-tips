@@ -493,6 +493,19 @@ footer sup { color: var(--coral); }
   transition: opacity .18s ease-out, transform .18s ease-out;
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
+/* 懒加载哨兵区：加载中/到底/重试，弱化呈现不抢卡片墙 */
+.load-more {
+  display: flex; align-items: center; justify-content: center;
+  min-height: 56px; padding: 24px 0 8px;
+  color: var(--steel); font-size: 14px; font-variant-numeric: tabular-nums;
+}
+.load-more-loading { display: inline-flex; align-items: center; gap: 10px; }
+.spinner-sm { width: 18px; height: 18px; margin: 0; border-width: 2px; flex: none; }
+/* 到底态：两侧短线夹文案，示意列表结束 */
+.load-more-end { display: inline-flex; align-items: center; gap: 14px; }
+.load-more-end::before, .load-more-end::after {
+  content: ""; width: 40px; height: 1px; background: var(--hairline);
+}
 /* 减少动态偏好：关掉入场/骨架脉冲/平滑滚动，保留即时反馈 */
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

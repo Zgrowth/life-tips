@@ -4,6 +4,7 @@
  * 包含：
  * - 分类常量与上报内容校验
  * - Issue body 的结构化生成 / 解析（数据存 GitHub Issues 的关键格式）
+ * - 列表过滤与分页（全量缓存后在内存里过滤/切片，不逐页打 GitHub）
  * - 管理员会话 token 的 HMAC 签发 / 校验（WebCrypto，Worker 与 Node 通用）
  */
 
@@ -102,6 +103,53 @@ export function issueToTip(issue) {
     author: parsed.author,
     createdAt: issue.created_at,
     updatedAt: issue.updated_at,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* 列表过滤与分页                                                      */
+/* ------------------------------------------------------------------ */
+
+/** 分页默认值与上限：每页默认 30 条，最多 100 条，防单次响应过大。 */
+export const DEFAULT_PAGE_SIZE = 30;
+export const MAX_PAGE_SIZE = 100;
+
+/**
+ * 按分类 + 关键词过滤条目（服务端过滤，分页前先过滤再切片）。
+ * @param {Array} tips 全量条目
+ * @param {string} category 分类名，空字符串表示不限
+ * @param {string} q 关键词（标题/内容/上报者包含匹配，不区分大小写）
+ */
+export function filterTips(tips, category, q) {
+  const keyword = String(q ?? '').trim().toLowerCase();
+  return tips.filter((t) => {
+    if (category && t.category !== category) return false;
+    if (!keyword) return true;
+    return `${t.title} ${t.content} ${t.author || ''}`.toLowerCase().includes(keyword);
+  });
+}
+
+/**
+ * 对已过滤的条目分页切片。
+ * 参数容错：page 非法/小于 1 按第 1 页；pageSize 非法按默认 30，
+ * 超过上限截到 100；页码超出范围返回空数组（hasMore 为 false）。
+ * @returns {{tips:Array,total:number,page:number,pageSize:number,hasMore:boolean}}
+ */
+export function paginateTips(tips, page, pageSize) {
+  const p = Math.floor(Number(page));
+  const size = Math.floor(Number(pageSize));
+  const safePage = Number.isFinite(p) && p >= 1 ? p : 1;
+  const safeSize = Number.isFinite(size) && size >= 1
+    ? Math.min(size, MAX_PAGE_SIZE)
+    : DEFAULT_PAGE_SIZE;
+  const total = tips.length;
+  const start = (safePage - 1) * safeSize;
+  return {
+    tips: tips.slice(start, start + safeSize),
+    total,
+    page: safePage,
+    pageSize: safeSize,
+    hasMore: start + safeSize < total,
   };
 }
 
