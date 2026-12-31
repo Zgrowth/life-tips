@@ -30,7 +30,7 @@ life-tips/
 ├── admin.html            # 管理后台：登录 / 审核
 ├── config.js             # 站点配置（API 地址、Turnstile sitekey）
 ├── assets/
-│   ├── css/main.css      # 全站样式（PlanetScale 设计系统，响应式 + 深色模式）
+│   ├── css/main.css      # 全站样式（MiniMax 设计系统，响应式 + 深色模式）
 │   └── js/
 │       ├── app.js        # 首页逻辑
 │       ├── admin.js      # 后台逻辑
